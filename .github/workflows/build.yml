@@ -1,0 +1,156 @@
+name: Build SHAHBOT AI
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/com/shahbot/ai app/src/main/res/xml
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'shahbot'
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'com.shahbot.ai'
+            compileSdk 34
+            defaultConfig { applicationId 'com.shahbot.ai'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/res/xml/admin.xml <<'EOF'
+          <device-admin xmlns:android="http://schemas.android.com/apk/res/android"><uses-policies><force-lock/></uses-policies></device-admin>
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <queries>
+              <intent><action android:name="android.speech.RecognitionService"/></intent>
+              <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+            </queries>
+            <application android:label="SHAHBOT AI" android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+              <receiver android:name=".Admin" android:exported="true" android:permission="android.permission.BIND_DEVICE_ADMIN">
+                <meta-data android:name="android.app.device_admin" android:resource="@xml/admin"/>
+                <intent-filter><action android:name="android.app.action.DEVICE_ADMIN_ENABLED"/></intent-filter>
+              </receiver>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/shahbot/ai/Admin.java <<'EOF'
+          package com.shahbot.ai;
+          public class Admin extends android.app.admin.DeviceAdminReceiver {}
+          EOF
+          cat > app/src/main/java/com/shahbot/ai/MainActivity.java <<'EOF'
+          package com.shahbot.ai;
+          import android.app.Activity;
+          import android.app.admin.DevicePolicyManager;
+          import android.content.*;
+          import android.net.Uri;
+          import android.os.*;
+          import android.speech.*;
+          import android.speech.tts.TextToSpeech;
+          import android.view.*;
+          import android.widget.*;
+          import java.util.*;
+          import java.util.regex.*;
+
+          public class MainActivity extends Activity implements RecognitionListener {
+            SpeechRecognizer ear; TextToSpeech voice; TextView log, total; String lang = "ur-PK";
+            boolean active, direct; Handler h = new Handler(Looper.getMainLooper());
+            Runnable again = this::listen;
+
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              LinearLayout box = new LinearLayout(this);
+              box.setOrientation(1); box.setPadding(40, 60, 40, 40); box.setBackgroundColor(0xFF04103A);
+              text(box, "👑 SHAHBOT AI", 30);
+              text(box, "Shahpur & Hassan Shah", 16);
+              text(box, "👩 Faiza", 44);
+              log = text(box, "Welcome Hassan Shah Boss! How can I help you today?", 20);
+              total = text(box, "", 18); showTotal();
+              button(box, "🎤 بولیں / बोलें / Speak", v -> { direct = true; listen(); });
+              button(box, "اردو", v -> lang = "ur-PK");
+              button(box, "हिन्दी", v -> lang = "hi-IN");
+              button(box, "English", v -> lang = "en-US");
+              ScrollView s = new ScrollView(this); s.setBackgroundColor(0xFF04103A); s.addView(box); setContentView(s);
+              voice = new TextToSpeech(this, x -> {});
+              ear = SpeechRecognizer.createSpeechRecognizer(this); ear.setRecognitionListener(this);
+              requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 1);
+            }
+            TextView text(LinearLayout p, String s, int size) {
+              TextView t = new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(-1); t.setGravity(Gravity.CENTER); t.setPadding(0, 12, 0, 12); p.addView(t); return t;
+            }
+            void button(LinearLayout p, String s, View.OnClickListener l) {
+              Button x = new Button(this); x.setText(s); x.setOnClickListener(l); p.addView(x);
+            }
+            protected void onResume() { super.onResume(); active = true; later(1000); }
+            protected void onPause() { super.onPause(); active = false; h.removeCallbacks(again); ear.cancel(); }
+            protected void onDestroy() { ear.destroy(); voice.shutdown(); super.onDestroy(); }
+            void later(int ms) { h.removeCallbacks(again); if (active) h.postDelayed(again, ms); }
+            void listen() {
+              if (!active || checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0) return;
+              if (voice.isSpeaking()) { later(800); return; }
+              ear.cancel();
+              ear.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang));
+            }
+            void say(String s) { log.setText(s); voice.setLanguage(Locale.forLanguageTag(lang)); voice.speak(s, 0, null, "s"); }
+            boolean has(String s, String re) { return Pattern.compile(re).matcher(s).find(); }
+            void open(Intent i) { try { say("جی باس"); startActivity(i); } catch (Exception e) { say("Sorry, app not found"); } }
+            void web(String u) { open(new Intent(Intent.ACTION_VIEW, Uri.parse(u))); }
+            void showTotal() { total.setText("Total sales: Rs " + getPreferences(0).getLong("sales", 0)); }
+
+            void command(String s) {
+              log.setText(s);
+              Matcher n = Pattern.compile("\\d+").matcher(s.replace(",", ""));
+              if (has(s, "youtube|یوٹیوب|यूट्यूब")) web("https://www.youtube.com");
+              else if (has(s, "whatsapp|واٹس|व्हाट्स|वाट्स")) web("https://wa.me/");
+              else if (has(s, "chrome|google|کروم|گوگل|क्रोम|गूगल")) web("https://www.google.com");
+              else if (has(s, "camera|کیمرہ|कैमरा")) open(new Intent("android.media.action.STILL_IMAGE_CAMERA"));
+              else if (has(s, "lock|بند ہو|لاک|बंद हो|लॉक")) lock();
+              else if (has(s, "sale|bikri|سیل|بکری|बिक्री|सेल") && n.find() && n.group().length() < 10) {
+                SharedPreferences p = getPreferences(0);
+                p.edit().putLong("sales", p.getLong("sales", 0) + Long.parseLong(n.group())).apply();
+                showTotal(); say(total.getText().toString());
+              } else say("سمجھ نہیں آیا، دوبارہ بولیں");
+            }
+            void lock() {
+              DevicePolicyManager d = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+              ComponentName c = new ComponentName(this, Admin.class);
+              if (d.isAdminActive(c)) d.lockNow();
+              else startActivity(new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, c));
+            }
+            public void onResults(Bundle r) {
+              ArrayList<String> a = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+              if (a != null && !a.isEmpty()) {
+                String s = a.get(0).toLowerCase();
+                if (direct || has(s, "shah ?bo[tx]|شاہ ?(بوٹ|باٹ)|शाह ?(बोट|बॉट)|faiza|فائزہ|फ़ाइज़ा|फाइजा|फायजा")) { direct = false; command(s); }
+              }
+              later(1500);
+            }
+            public void onError(int e) { direct = false; later(1500); }
+            public void onReadyForSpeech(Bundle b) {}
+            public void onBeginningOfSpeech() {}
+            public void onRmsChanged(float v) {}
+            public void onBufferReceived(byte[] b) {}
+            public void onEndOfSpeech() {}
+            public void onPartialResults(Bundle b) {}
+            public void onEvent(int t, Bundle b) {}
+          }
+          EOF
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: shahbot-apk, path: app/build/outputs/apk/debug/app-debug.apk }
